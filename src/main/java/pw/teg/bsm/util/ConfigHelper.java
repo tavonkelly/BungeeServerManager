@@ -11,16 +11,16 @@ import pw.teg.bsm.BungeeServerManager;
 import java.io.*;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 
 public class ConfigHelper {
 
     private static File file;
     private static Configuration bungeeConfig;
-    private static boolean locked; // TODO: This is dumb. Writes are lost when locked
+    private static boolean locked;
+    private static final Queue<Runnable> pendingWrites = new ConcurrentLinkedQueue<>();
 
     static {
         // Plugins are loaded before the config (on first run) so uhhhhh, here we go
@@ -31,6 +31,7 @@ public class ConfigHelper {
                 @Override
                 public void run() {
                     setupConfig();
+                    processPendingWrites();
                 }
             }, 5L, TimeUnit.SECONDS);
         }
@@ -62,9 +63,15 @@ public class ConfigHelper {
 
     public static void addToConfig(ServerInfo serverInfo) {
         if (locked) {
+            // Queue the write for when config becomes available
+            pendingWrites.offer(() -> addToConfigInternal(serverInfo));
             return;
         }
 
+        addToConfigInternal(serverInfo);
+    }
+
+    private static void addToConfigInternal(ServerInfo serverInfo) {
         bungeeConfig.set("servers." + serverInfo.getName() + ".motd", serverInfo.getMotd().replace(ChatColor.COLOR_CHAR, '&'));
         bungeeConfig.set("servers." + serverInfo.getName() + ".address", socketAddressToString(serverInfo.getSocketAddress()));
         bungeeConfig.set("servers." + serverInfo.getName() + ".restricted", serverInfo.isRestricted());
@@ -77,9 +84,15 @@ public class ConfigHelper {
 
     public static void removeFromConfig(String name) {
         if (locked) {
+            // Queue the write for when config becomes available
+            pendingWrites.offer(() -> removeFromConfigInternal(name));
             return;
         }
 
+        removeFromConfigInternal(name);
+    }
+
+    private static void removeFromConfigInternal(String name) {
         bungeeConfig.set("servers." + name, null);
         saveConfig();
     }
@@ -94,9 +107,15 @@ public class ConfigHelper {
 
     private static void changeForcedHost(SocketAddress host, boolean remove, ServerInfo server) {
         if (locked) {
+            // Queue the write for when config becomes available
+            pendingWrites.offer(() -> changeForcedHostInternal(host, remove, server));
             return;
         }
 
+        changeForcedHostInternal(host, remove, server);
+    }
+
+    private static void changeForcedHostInternal(SocketAddress host, boolean remove, ServerInfo server) {
         List<?> listeners = bungeeConfig.getList("listeners");
         List<Object> listenersCopy = new ArrayList<>(listeners);
 
@@ -146,6 +165,17 @@ public class ConfigHelper {
             YamlConfiguration.getProvider(YamlConfiguration.class).save(bungeeConfig, file);
         } catch (IOException e) {
             e.printStackTrace();
+        }
+    }
+
+    private static void processPendingWrites() {
+        if (locked) {
+            return;
+        }
+
+        Runnable write;
+        while ((write = pendingWrites.poll()) != null) {
+            write.run();
         }
     }
 
