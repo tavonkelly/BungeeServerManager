@@ -15,6 +15,7 @@ import pw.teg.bsm.api.events.ServerModifiedEvent;
 import pw.teg.bsm.api.events.ServerRemoveEvent;
 import pw.teg.bsm.util.ConfigHelper;
 import pw.teg.bsm.util.ServerHelper;
+import pw.teg.bsm.util.ValidationHelper;
 
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -102,6 +103,13 @@ public class ServerManagerCommand extends Command {
                 return;
             }
 
+            // Validate server name
+            ValidationHelper.ValidationResult nameValidation = ValidationHelper.validateServerName(args[1]);
+            if (!nameValidation.isValid()) {
+                sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + nameValidation.getErrorMessage()));
+                return;
+            }
+
             SocketAddress address = new InetSocketAddress(22565);
             boolean customAddress = false;
 
@@ -179,6 +187,19 @@ public class ServerManagerCommand extends Command {
                     return;
                 }
 
+                // Validate new server name
+                ValidationHelper.ValidationResult nameValidation = ValidationHelper.validateServerName(args[3]);
+                if (!nameValidation.isValid()) {
+                    sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + nameValidation.getErrorMessage()));
+                    return;
+                }
+
+                // Check if new name already exists (unless it's the same name)
+                if (!args[3].equalsIgnoreCase(info.getName()) && ServerHelper.serverExists(args[3])) {
+                    sender.sendMessage(TextComponent.fromLegacyText(prefix + "A server with the name " + ChatColor.GREEN + args[3] + ChatColor.GRAY + " already exists."));
+                    return;
+                }
+
                 ServerModifiedEvent<String> modifiedEvent = new ServerModifiedEvent<>(info, sender, ServerModifiedEvent.ServerField.NAME, args[3]);
 
                 BungeeServerManager.get().getProxy().getPluginManager().callEvent(modifiedEvent);
@@ -236,7 +257,16 @@ public class ServerManagerCommand extends Command {
                     builder.append(args[i]).append(" ");
                 }
 
-                ServerModifiedEvent<String> modifiedEvent = new ServerModifiedEvent<>(info, sender, ServerModifiedEvent.ServerField.MOTD, ChatColor.translateAlternateColorCodes('&', builder.toString().trim()));
+                String motd = ChatColor.translateAlternateColorCodes('&', builder.toString().trim());
+
+                // Validate MOTD
+                ValidationHelper.ValidationResult motdValidation = ValidationHelper.validateMotd(motd);
+                if (!motdValidation.isValid()) {
+                    sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + motdValidation.getErrorMessage()));
+                    return;
+                }
+
+                ServerModifiedEvent<String> modifiedEvent = new ServerModifiedEvent<>(info, sender, ServerModifiedEvent.ServerField.MOTD, motd);
 
                 BungeeServerManager.get().getProxy().getPluginManager().callEvent(modifiedEvent);
 
@@ -248,7 +278,7 @@ public class ServerManagerCommand extends Command {
 
                 ServerHelper.removeServer(info.getName());
                 ServerHelper.addServer(ProxyServer.getInstance().constructServerInfo(info.getName(), info.getSocketAddress(), modifiedEvent.getNewValue(), false));
-                sender.sendMessage(TextComponent.fromLegacyText(prefix + "Set the motd of " + ChatColor.GREEN + info.getName() + ChatColor.GRAY + " to " + ChatColor.GREEN + ChatColor.translateAlternateColorCodes('&', builder.toString().trim()) + ChatColor.GRAY + "."));
+                sender.sendMessage(TextComponent.fromLegacyText(prefix + "Set the motd of " + ChatColor.GREEN + info.getName() + ChatColor.GRAY + " to " + ChatColor.GREEN + motd + ChatColor.GRAY + "."));
                 return;
             }
 
