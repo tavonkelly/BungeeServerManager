@@ -13,6 +13,7 @@ import pw.teg.bsm.BungeeServerManager;
 import pw.teg.bsm.api.events.ServerAddEvent;
 import pw.teg.bsm.api.events.ServerModifiedEvent;
 import pw.teg.bsm.api.events.ServerRemoveEvent;
+import pw.teg.bsm.util.ConfirmationManager;
 import pw.teg.bsm.util.ConfigHelper;
 import pw.teg.bsm.util.ServerHelper;
 
@@ -47,6 +48,24 @@ public class ServerManagerCommand extends Command {
             }
 
             sender.sendMessage(TextComponent.fromLegacyText(prefix + "Servers: " + ChatColor.GREEN + Joiner.on(ChatColor.GRAY + ", " + ChatColor.GREEN).join(ServerHelper.getServers().keySet())));
+            return;
+        }
+
+        if (args[0].equalsIgnoreCase("confirm")) {
+            ConfirmationManager.PendingAction action = ConfirmationManager.confirm(sender);
+            
+            if (action == null) {
+                sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + "No pending action to confirm."));
+                return;
+            }
+
+            // Execute the confirmed action
+            executeConfirmedAction(sender, action);
+            return;
+        }
+
+        if (args[0].equalsIgnoreCase("cancel")) {
+            ConfirmationManager.cancel(sender);
             return;
         }
 
@@ -142,7 +161,24 @@ public class ServerManagerCommand extends Command {
                 return;
             }
 
-            ServerRemoveEvent removeEvent = new ServerRemoveEvent(ServerHelper.getServerInfo(args[1]), sender);
+            ServerInfo serverInfo = ServerHelper.getServerInfo(args[1]);
+
+            // Check for --force flag to skip confirmation
+            boolean force = args.length >= 3 && args[2].equalsIgnoreCase("--force");
+            
+            if (!force) {
+                // Request confirmation
+                ConfirmationManager.requestConfirmation(
+                    sender, 
+                    serverInfo, 
+                    ConfirmationManager.ActionType.REMOVE_SERVER,
+                    "/svm remove " + args[1] + " --force"
+                );
+                return;
+            }
+
+            // Execute removal
+            ServerRemoveEvent removeEvent = new ServerRemoveEvent(serverInfo, sender);
 
             BungeeServerManager.get().getProxy().getPluginManager().callEvent(removeEvent);
 
@@ -341,6 +377,8 @@ public class ServerManagerCommand extends Command {
         sender.sendMessage(getHelpString("/svm info <server>", "Display info about a server"));
         sender.sendMessage(getHelpString("/svm add <name> [hostname]", "Add a server to BungeeCord"));
         sender.sendMessage(getHelpString("/svm remove <server>", "Remove a server from BungeeCord"));
+        sender.sendMessage(getHelpString("/svm confirm", "Confirm a pending action"));
+        sender.sendMessage(getHelpString("/svm cancel", "Cancel a pending action"));
         sender.sendMessage(getHelpString("/svm edit <server>", "Edit a server's information"));
     }
 
@@ -372,6 +410,42 @@ public class ServerManagerCommand extends Command {
             return Util.getAddr(input);
         } catch (IllegalArgumentException exec) {
             return null;
+        }
+    }
+
+    /**
+     * Execute a confirmed action after user confirmation
+     */
+    private void executeConfirmedAction(CommandSender sender, ConfirmationManager.PendingAction action) {
+        switch (action.getType()) {
+            case REMOVE_SERVER:
+                ServerInfo serverInfo = ServerHelper.getServerInfo(action.getServerName());
+                
+                if (serverInfo == null) {
+                    sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + "Server " + action.getServerName() + " no longer exists."));
+                    return;
+                }
+
+                ServerRemoveEvent removeEvent = new ServerRemoveEvent(serverInfo, sender);
+                BungeeServerManager.get().getProxy().getPluginManager().callEvent(removeEvent);
+
+                if (removeEvent.isCancelled()) {
+                    sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + "Server removal was cancelled by another plugin."));
+                    return;
+                }
+
+                ServerHelper.removeServer(removeEvent.getServerModified().getName());
+                sender.sendMessage(TextComponent.fromLegacyText(prefix + "Removed the server " + ChatColor.GREEN + removeEvent.getServerModified().getName()));
+                break;
+
+            case RENAME_SERVER:
+                // Future implementation for rename confirmation
+                sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + "Rename confirmation not yet implemented."));
+                break;
+
+            default:
+                sender.sendMessage(TextComponent.fromLegacyText(prefix + ChatColor.RED + "Unknown action type."));
+                break;
         }
     }
 }
